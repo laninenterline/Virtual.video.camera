@@ -36,19 +36,35 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # The ubuntu-latest image already ships the Android SDK (+licences), so we
+      # only install the exact platform/build-tools/NDK/CMake versions this
+      # project needs. (android-actions/setup-android@v3 currently fails while
+      # installing the removed "tools" package.)
       - name: Install SDK / NDK / CMake packages
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install \
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Android SDK root: $SDK"
+          SDKM="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -z "${SDKM:-}" ] || [ ! -x "${SDKM}" ]; then
+            echo "sdkmanager not found, downloading Android command-line tools"
+            curl -fsSL -o /tmp/cmdline-tools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            rm -rf /tmp/cmdline-tools-unzip "$SDK/cmdline-tools/latest"
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-unzip
+            mkdir -p "$SDK/cmdline-tools"
+            mv /tmp/cmdline-tools-unzip/cmdline-tools "$SDK/cmdline-tools/latest"
+            SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "Using sdkmanager: $SDKM"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$SDK" --install \
             "platforms;android-36" \
             "build-tools;35.0.0" \
             "build-tools;36.0.0" \
             "ndk;25.1.8937393" \
             "cmake;3.22.1"
-          echo "ANDROID_HOME=$ANDROID_HOME"
+          "$SDKM" --sdk_root="$SDK" --list_installed | head -40
 
       - name: Set up Gradle with caching
         uses: gradle/actions/setup-gradle@v4
